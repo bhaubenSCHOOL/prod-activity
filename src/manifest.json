@@ -5,5 +5,9 @@
   "description": "Earn play time on productive tabs, lose it on unproductive ones, and get locked out by a practice problem at zero.",
   "background": {
     "service_worker": "background.js"
-  }
+  },
+  "permissions": [
+    "tabs",
+    "storage"
+  ]
 }
