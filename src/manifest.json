@@ -1,4 +1,4 @@
-// the manifest file for the extension, which defines its properties, permissions, and background scripts
+
 
 {
   "manifest_version": 3,
