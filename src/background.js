@@ -38,6 +38,10 @@ const ALARM_NAME = "tick";
 const BALANCE = 1800; // 30 minutes, all in seconds for easier math
 const TICK_SECONDS = 30;
 const LOCKED_KEY = "locked";
+const REWARD_SECONDS = 300;
+const WRONG_ANSWER_PENALTY = 60;
+const MIN_REWARD_SECONDS = 30;
+const WRONG_KEY = "wrongCount";
 
 async function setLocked(value) {
     await chrome.storage.local.set({ [LOCKED_KEY]: value });
@@ -134,7 +138,7 @@ function buildOverlay(questionText) {
 
 
     const submit = () => {
-        chrome.runtime.sendMessage({ type: "answer", value: input.value }, (response) =>
+        chrome.runtime.sendMessage({ type: "answer", value: input.value }, (response) => {
             if (response && response.correct) {
                 overlay.remove();
             } else {
@@ -154,6 +158,46 @@ function buildOverlay(questionText) {
     document.documentElement.appendChild(overlay);
     input.focus();
 }
+
+async function getWrongCount() {
+    const data = await chrome.storage.local.get({ [WRONG_KEY]: 0 });
+    return data[WRONG_KEY];
+}
+
+async function setWrongCount(value) {
+    await chrome.storage.local.set({ [WRONG_KEY]: value });
+}
+
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    if (message.type !== "answer") return;
+
+    (async () => {
+        if (!(await isLocked())) {
+            sendResponse({ correct: true });
+            return;
+        }
+
+        const problem = PROBLEMS[await getProblemIndex()];
+        const given = String(message.value ?? "").trim().toUpperCase();
+        const wrongCount = await getWrongCount();
+
+        if (given === problem.answer) {
+            const reward = Math.max(MIN_REWARD_SECONDS, REWARD_SECONDS - wrongCount * WRONG_ANSWER_PENALTY);
+            await setBalance(await getBalance() + reward);
+            await setWrongCount(0);
+            await setLocked(false);
+            console.log(`Correct answer! Rewarded ${reward} seconds.`);
+            sendResponse({ correct: true });
+        } else {
+            await setWrongCount(wrongCount + 1);
+            console.log(`Wrong answer. Wrong count: ${wrongCount + 1}`);
+            sendResponse({ correct: false });
+        }
+    })();
+
+    return true; // Keep the message channel open for async response
+});
+
 
 async function showOverlay(tabId) {
     const problem = PROBLEMS[await getProblemIndex()];
