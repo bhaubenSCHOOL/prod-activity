@@ -29,6 +29,7 @@ Keep user on task and reduce time spent on unproductive tabs.
 
 ## Tech stack
 - Chrome extension (with default libraries)
+- KaTex, JS library for rendering LaTex
 - (Languages) JavaScript, HTML, CSS
 - (Built in to extension) chrome.tabs, chrome.storage.local, chrome.alarms, chrome.runtime.sendMessage
 
