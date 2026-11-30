@@ -8,6 +8,9 @@
   },
   "permissions": [
     "tabs",
-    "storage"
+    "storage",
+    "activeTab",
+    "scripting",
+    "alarms"
   ]
 }
