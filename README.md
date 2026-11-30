@@ -23,3 +23,6 @@ Keep user on task and reduce time spent on unproductive tabs.
 - Chrome extension (with default libraries)
 - (Languages) JavaScript, HTML, CSS
 - (Built in to extension) chrome.tabs, chrome.storage.local, chrome.alarms, chrome.runtime.sendMessage
+
+## Video link
+https://youtu.be/m7yTztJgJR0
