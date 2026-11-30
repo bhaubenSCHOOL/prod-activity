@@ -1,3 +1,5 @@
+// js script that handles all the logic for the popup, including rendering the time left and updating the state based on user activity
+
 const BALANCE_KEY = "rewardSeconds";
 const LAST_KEY = "lastCheckpoint";
 const STATE_KEY = "lastState";

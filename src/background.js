@@ -1,13 +1,17 @@
+// the bread and butter of the extension... basically every background task is handled here 
+
 console.log("ProdActivity worker service started!");
 importScripts("problems.js");
 
-const PRODUCTIVE_SITES = [
+const PRODUCTIVE_SITES = [ //hardcoded list of productive sites, will add customization later
     "www.google.com",
     "boilerexams.com",
-    "purdue.brightspace.com"
+    "purdue.brightspace.com",
+    "edstem.org",
+    "github.com"
 ];
 
-const BALANCE_KEY = "rewardSeconds";
+const BALANCE_KEY = "rewardSeconds"; // all "_KEY" constants link to chrome.storage.local to store data
 const LAST_KEY = "lastCheckpoint";
 const STATE_KEY = "lastState";
 const LOCKED_KEY = "locked";
@@ -16,14 +20,14 @@ const WRONG_KEY = "wrongCount";
 const ALARM_NAME = "tick";
 const LOCKOUT_ALARM = "lockout";
 const TICK_SECONDS = 30;
-const BALANCE = 1800;
+const BALANCE = 1800; // 30 minutes (in seconds for easier math)
 const MAX_ELAPSED = 90;
 
 const REWARD_SECONDS = 300;
 const WRONG_ANSWER_PENALTY = 60;
 const MIN_REWARD_SECONDS = 30;
 
-function isProductive(url) {
+function isProductive(url) { // checks if URL is productive by comparing against productive list
     if (typeof url !== "string") {
         return false;
     }
@@ -36,7 +40,7 @@ function isProductive(url) {
     }
 }
 
-async function checkActiveTab() {
+async function checkActiveTab() { // checks active tab and returns it, also logs if productive or unproductive
     const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
     if (!tab) return null;
     console.log(tab?.url, isProductive(tab?.url) ? "productive" : "unproductive");
@@ -52,7 +56,7 @@ function rateFor(state) {
     return state === "productive" ? 1 : state === "unproductive" ? -1 : 0;
 }
 
-async function setLocked(value) {
+async function setLocked(value) { // all "set" functions change the value of a key in chrome.storage.local
     await chrome.storage.local.set({ [LOCKED_KEY]: value });
 }
 
@@ -61,7 +65,7 @@ async function isLocked() {
     return data[LOCKED_KEY];
 }
 
-async function getBalance() {
+async function getBalance() { // all "get" functions retrieve the value of a key in chrome.storage.local
     const data = await chrome.storage.local.get({ [BALANCE_KEY]: BALANCE });
     return data[BALANCE_KEY];
 }
@@ -105,7 +109,7 @@ async function settle(newState) {
     return balance;
 }
 
-async function chromeIsFocused() {
+async function chromeIsFocused() { // checks if chrome is tabbed in and focused, returns true if so, false otherwise
     const popups = await chrome.runtime.getContexts({ contextTypes: ["POPUP"] });
     if (popups.length > 0) return true;
 
@@ -117,7 +121,7 @@ async function chromeIsFocused() {
     }
 }
 
-async function doRefresh() {
+async function doRefresh() { // main refresh function, checks if locked, checks active tab, settles balance, and triggers lockout if necessary
     if (await isLocked()) {
         await settle("idle");
         await chrome.alarms.clear(LOCKOUT_ALARM);
@@ -146,14 +150,14 @@ function refresh() {
     return refreshQueue;
 }
 
-async function ensureAlarm() {
+async function ensureAlarm() { // ticks alarm every 60 seconds; timer basically
     const existing = await chrome.alarms.get(ALARM_NAME);
     if (!existing) {
         chrome.alarms.create(ALARM_NAME, { periodInMinutes: TICK_SECONDS / 60 });
     }
 }
 
-function buildOverlay(questionText, choices) {
+function buildOverlay(questionText, choices) { // builds the question overlay
     if (document.getElementById("prod-activity-overlay")) return;
 
     function renderMath(text, parent) {
@@ -232,14 +236,14 @@ function buildOverlay(questionText, choices) {
     input.focus();
 }
 
-async function injectKatex(tabId) {
+async function injectKatex(tabId) { // injects KaTeX CSS and JS into the page for rendering math
     const cssText = await (await fetch(chrome.runtime.getURL("katex/katex.min.css"))).text();
     const css = cssText.replace(/url\(fonts\//g, "url(" + chrome.runtime.getURL("katex/fonts/"));
     await chrome.scripting.insertCSS({ target: { tabId }, css });
     await chrome.scripting.executeScript({ target: { tabId }, files: ["katex/katex.min.js"] });
 }
 
-async function showOverlay(tabId) {
+async function showOverlay(tabId) { // displays question overlay on the page, injects KaTeX if necessary
     const problem = PROBLEMS[await getProblemIndex()];
     try {
         const [{ result: exists }] = await chrome.scripting.executeScript({
@@ -263,7 +267,7 @@ async function reinjectIfLocked(tabId) {
     if (await isLocked()) await showOverlay(tabId);
 }
 
-async function triggerLockout(tab) {
+async function triggerLockout(tab) { // triggers lockout, sets balance to 0, sets locked to true, and shows overlay
     if (await isLocked()) return;
     await setLocked(true);
     await setBalance(0);
@@ -301,7 +305,7 @@ chrome.tabs.onUpdated.addListener(async (tabId, info) => {
 
 chrome.windows.onFocusChanged.addListener(() => refresh());
 
-chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => { // handles user response for questions
     if (message.type !== "answer") return;
 
     (async () => {

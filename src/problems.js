@@ -1,3 +1,5 @@
+// hardcoded problem set formatted in katex
+
 const tex = String.raw;
 
 const PROBLEMS = [
