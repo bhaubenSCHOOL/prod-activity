@@ -1,6 +1,14 @@
 # prod-activity
 A productivity tracker that rewards time on productive tabs with play time, drains it on unproductive ones, and locks the screen with a practice problem once the balance hits zero.
 
+# IMPORTANT: HOW TO INSTALL
+- Download zip from latest release
+- Extract and locate "src"
+- Open chrome, go to the extensions tab, and enable developer mode
+- Click "Load unpacked"
+- Choose "src" and enable
+- Enjoy the extension!
+
 ## Goal
 Keep user on task and reduce time spent on unproductive tabs.
 
