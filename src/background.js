@@ -150,7 +150,7 @@ function refresh() {
     return refreshQueue;
 }
 
-async function ensureAlarm() { // ticks alarm every 60 seconds; timer basically
+async function ensureAlarm() { // ensures alarm exists; alarm is based off of how many minutes are in the tick frame; alarm is a way to create a timer
     const existing = await chrome.alarms.get(ALARM_NAME);
     if (!existing) {
         chrome.alarms.create(ALARM_NAME, { periodInMinutes: TICK_SECONDS / 60 });
