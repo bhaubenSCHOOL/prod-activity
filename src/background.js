@@ -1,4 +1,5 @@
 console.log("ProdActivity worker service started!");
+importScripts("problems.js");
 
 const PRODUCTIVE_SITES = [
     "www.google.com",
@@ -34,11 +35,21 @@ chrome.tabs.onUpdated.addListener((id, info) => {
 
 const BALANCE_KEY = "rewardSeconds";
 const ALARM_NAME = "tick";
-const START_COUNT = 1800; // 30 minutes, all in seconds for easier math
+const BALANCE = 1800; // 30 minutes, all in seconds for easier math
 const TICK_SECONDS = 30;
+const LOCKED_KEY = "locked";
+
+async function setLocked(value) {
+    await chrome.storage.local.set({ [LOCKED_KEY]: value });
+}
+
+async function isLocked() {
+    const data = await chrome.storage.local.get({ [LOCKED_KEY]: false });
+    return data[LOCKED_KEY];
+}
 
 async function getBalance() {
-    const data = await chrome.storage.local.get({ [BALANCE_KEY]: START_COUNT });
+    const data = await chrome.storage.local.get({ [BALANCE_KEY]: BALANCE });
     return data[BALANCE_KEY];
 }
 
@@ -56,7 +67,7 @@ async function ensureAlarm() {
 chrome.runtime.onInstalled.addListener(async () => {
     const data = await chrome.storage.local.get(BALANCE_KEY);
     if (data[BALANCE_KEY] === undefined) {
-        await setBalance(START_COUNT);
+        await setBalance(BALANCE);
     }
     await ensureAlarm();
 });
@@ -65,22 +76,104 @@ chrome.runtime.onStartup.addListener(ensureAlarm);
 
 chrome.alarms.onAlarm.addListener(async (alarm) => {
     if (alarm.name !==  ALARM_NAME) return;
+    if (await isLocked()) return;
 
     const tab = await checkActiveTab();
     if (!tab) return;
 
     const productive = isProductive(tab.url);
     const balance = await getBalance();
-    const newBalance = productive ? balance : Math.max(0, balance - TICK_SECONDS);
+    const newBalance = productive ? balance + TICK_SECONDS : Math.max(0, balance - TICK_SECONDS);
     await setBalance(newBalance);
     console.log(`Tick: ${productive ? "productive" : "unproductive"}, ${balance} -> ${newBalance}`);
 
     if (newBalance === 0) { 
-        triggerLockout();
+        await triggerLockout(tab);
     }
 });
 
-function triggerLockout() {
+
+async function setProblemIndex(index) {
+    await chrome.storage.local.set({ problemIndex: index });
+}
+
+async function getProblemIndex() {
+    const data = await chrome.storage.local.get({ problemIndex: 0 });
+    return data.problemIndex;
+}   
+
+function buildOverlay(questionText) {
+    if (document.getElementById("prod-activity-overlay")) return;
+    
+    const overlay = document.createElement("div");
+    overlay.id = "prod-activity-overlay";
+    overlay.style.cssText = 
+        "position:fixed;inset:0;z-index:2147483647;background:#111;color:#fff;" +
+        "display:flex;flex-direction:column;align-items:center;justify-content:center;" +
+        "font-family:sans-serif;padding:24px;";
+    
+    const heading = document.createElement("h1");
+    heading.textContent = "Out of time, answer this question to continue!"; 
+
+    const question = document.createElement("pre");
+    question.textContent = questionText;
+    question.style.cssText = 
+        "white-space:pre-wrap;font-family:inherit;font-size:18px;max-width:700px;margin:16px 0;";
+
+    const input = document.createElement("input");
+    input.maxLength = 1;
+    input.placeholder = "A-E";
+    input.style.cssText = "font-size:20px;width:80px;text-align:center;padding:6px;";
+
+    const button = document.createElement("button");
+    button.textContent = "Submit";
+    button.style.cssText = "font-size:18px;padding:6px 16px;margin-top:12px;";
+
+    const message = document.createElement("div");
+    message.style.cssText = "margin-top:12px;color:#ff6b6b;min-height:24px;";
+
+
+    const submit = () => {
+        chrome.runtime.sendMessage({ type: "answer", value: input.value }, (response) =>
+            if (response && response.correct) {
+                overlay.remove();
+            } else {
+                message.textContent = "Wrong. Try again.";
+                input.value = "";
+                input.focus();
+            }
+        });
+    };
+
+    button.addEventListener("click", submit);
+    input.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") submit();
+    });
+
+    overlay.append(heading, question, input, button, message);
+    document.documentElement.appendChild(overlay);
+    input.focus();
+}
+
+async function showOverlay(tabId) {
+    const problem = PROBLEMS[await getProblemIndex()];
+    try {
+        await chrome.scripting.executeScript({
+            target: { tabId },
+            func: buildOverlay,
+            args: [problem.question]
+        });
+    } catch (err) {
+        console.log("Could not inject overlay:", err.message);
+    }
+}
+
+
+
+async function triggerLockout(tab) {
+    await setLocked(true);
+    await setProblemIndex(Math.floor(Math.random() * PROBLEMS.length));
     console.log("Lockout triggered!");
+    if (tab) await showOverlay(tab.id);
 }
 
