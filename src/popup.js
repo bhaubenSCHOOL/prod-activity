@@ -1,8 +1,11 @@
-const BALANCE_KEY = "rewardSeconds";   // must match background.js
-const START_BALANCE = 1800;            // fallback if nothing is stored yet
-const LOW_SECONDS = 60;                // red in the last minute
+const BALANCE_KEY = "rewardSeconds";
+const LAST_KEY = "lastCheckpoint";
+const STATE_KEY = "lastState";
+const START_BALANCE = 1800;
+const LOW_SECONDS = 60; 
 
 const timeEl = document.getElementById("time");
+let snap = { balance: START_BALANCE, last: Date.now(), state: "idle" };
 
 function render(seconds) {
   const m = Math.floor(seconds / 60);
@@ -11,16 +14,24 @@ function render(seconds) {
   timeEl.classList.toggle("low", seconds <= LOW_SECONDS);
 }
 
-async function load() {
-  const data = await chrome.storage.local.get({ [BALANCE_KEY]: START_BALANCE });
-  render(data[BALANCE_KEY]);
+function live() {
+  const rate = snap.state === "productive" ? 1 : snap.state === "unproductive" ? -1 : 0;
+  return Math.max(0, Math.round(snap.balance + rate * (Date.now() - snap.last) / 1000));
 }
 
-// Update live while the popup is open.
+async function load() {
+  const d = await chrome.storage.local.get({
+    [BALANCE_KEY]: START_BALANCE,
+    [LAST_KEY]: Date.now(),
+    [STATE_KEY]: "idle"
+  });
+  snap = { balance: d[BALANCE_KEY], last: d[LAST_KEY], state: d[STATE_KEY] };
+  render(live());
+}
+
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === "local" && changes[BALANCE_KEY]) {
-    render(changes[BALANCE_KEY].newValue);
-  }
+  if (area === "local") load();
 });
 
+setInterval(() => render(live()), 1000);
 load();

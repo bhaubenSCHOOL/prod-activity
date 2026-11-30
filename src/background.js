@@ -7,6 +7,22 @@ const PRODUCTIVE_SITES = [
     "purdue.brightspace.com"
 ];
 
+const BALANCE_KEY = "rewardSeconds";
+const LAST_KEY = "lastCheckpoint";
+const STATE_KEY = "lastState";
+const LOCKED_KEY = "locked";
+const WRONG_KEY = "wrongCount";
+
+const ALARM_NAME = "tick";
+const LOCKOUT_ALARM = "lockout";
+const TICK_SECONDS = 30;
+const BALANCE = 1800;
+const MAX_ELAPSED = 90;
+
+const REWARD_SECONDS = 300;
+const WRONG_ANSWER_PENALTY = 60;
+const MIN_REWARD_SECONDS = 30;
+
 function isProductive(url) {
     if (typeof url !== "string") {
         return false;
@@ -15,45 +31,26 @@ function isProductive(url) {
     try {
         const HOST = new URL(url).hostname;
         return PRODUCTIVE_SITES.includes(HOST);
-
     } catch {
         return false;
     }
 }
 
 async function checkActiveTab() {
-  const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-  if (!tab) return null;
-  console.log(tab?.url, isProductive(tab?.url) ? "productive" : "unproductive");
-  return tab;
+    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    if (!tab) return null;
+    console.log(tab?.url, isProductive(tab?.url) ? "productive" : "unproductive");
+    return tab;
 }
 
-
-async function reinjectIfLocked(tabId) {
-    if (await isLocked()) await showOverlay(tabId);
+function stateOf(tab) {
+    if (!tab) return "idle";
+    return isProductive(tab.url) ? "productive" : "unproductive";
 }
 
-chrome.tabs.onActivated.addListener(async (info) => {
-    await checkActiveTab();
-    await reinjectIfLocked(info.tabId);
-});
-
-chrome.tabs.onUpdated.addListener(async (tabId, info) => {
-  if (info.status === "complete") {
-    await checkActiveTab();
-    await reinjectIfLocked(tabId);
-  } 
-});
-
-const BALANCE_KEY = "rewardSeconds";
-const ALARM_NAME = "tick";
-const BALANCE = 1800; // 30 minutes, all in seconds for easier math
-const TICK_SECONDS = 30;
-const LOCKED_KEY = "locked";
-const REWARD_SECONDS = 300;
-const WRONG_ANSWER_PENALTY = 60;
-const MIN_REWARD_SECONDS = 30;
-const WRONG_KEY = "wrongCount";
+function rateFor(state) {
+    return state === "productive" ? 1 : state === "unproductive" ? -1 : 0;
+}
 
 async function setLocked(value) {
     await chrome.storage.local.set({ [LOCKED_KEY]: value });
@@ -73,42 +70,6 @@ async function setBalance(value) {
     await chrome.storage.local.set({ [BALANCE_KEY]: value });
 }
 
-async function ensureAlarm() {
-    const existing = await chrome.alarms.get(ALARM_NAME);
-    if (!existing) {
-        chrome.alarms.create(ALARM_NAME, { periodInMinutes: TICK_SECONDS / 60 });
-    }
-}
-
-chrome.runtime.onInstalled.addListener(async () => {
-    const data = await chrome.storage.local.get(BALANCE_KEY);
-    if (data[BALANCE_KEY] === undefined) {
-        await setBalance(BALANCE);
-    }
-    await ensureAlarm();
-});
-
-chrome.runtime.onStartup.addListener(ensureAlarm);
-
-chrome.alarms.onAlarm.addListener(async (alarm) => {
-    if (alarm.name !==  ALARM_NAME) return;
-    if (await isLocked()) return;
-
-    const tab = await checkActiveTab();
-    if (!tab) return;
-
-    const productive = isProductive(tab.url);
-    const balance = await getBalance();
-    const newBalance = productive ? balance + TICK_SECONDS : Math.max(0, balance - TICK_SECONDS);
-    await setBalance(newBalance);
-    console.log(`Tick: ${productive ? "productive" : "unproductive"}, ${balance} -> ${newBalance}`);
-
-    if (newBalance === 0) { 
-        await triggerLockout(tab);
-    }
-});
-
-
 async function setProblemIndex(index) {
     await chrome.storage.local.set({ problemIndex: index });
 }
@@ -116,25 +77,126 @@ async function setProblemIndex(index) {
 async function getProblemIndex() {
     const data = await chrome.storage.local.get({ problemIndex: 0 });
     return data.problemIndex;
-}   
+}
 
-function buildOverlay(questionText) {
+async function getWrongCount() {
+    const data = await chrome.storage.local.get({ [WRONG_KEY]: 0 });
+    return data[WRONG_KEY];
+}
+
+async function setWrongCount(value) {
+    await chrome.storage.local.set({ [WRONG_KEY]: value });
+}
+
+async function settle(newState) {
+    const data = await chrome.storage.local.get({
+        [BALANCE_KEY]: BALANCE,
+        [LAST_KEY]: Date.now(),
+        [STATE_KEY]: "idle"
+    });
+    const now = Date.now();
+    const elapsed = Math.min((now - data[LAST_KEY]) / 1000, MAX_ELAPSED);
+    const balance = Math.max(0, data[BALANCE_KEY] + rateFor(data[STATE_KEY]) * elapsed);
+    await chrome.storage.local.set({
+        [BALANCE_KEY]: balance,
+        [LAST_KEY]: now,
+        [STATE_KEY]: newState
+    });
+    return balance;
+}
+
+async function chromeIsFocused() {
+    const popups = await chrome.runtime.getContexts({ contextTypes: ["POPUP"] });
+    if (popups.length > 0) return true;
+
+    try {
+        const window = await chrome.windows.getLastFocused();
+        return window.focused;
+    } catch {
+        return false;
+    }
+}
+
+async function doRefresh() {
+    if (await isLocked()) {
+        await settle("idle");
+        await chrome.alarms.clear(LOCKOUT_ALARM);
+        const lockedTab = await checkActiveTab();
+        if (lockedTab) await showOverlay(lockedTab.id);
+        return;
+    }
+    const tab = await checkActiveTab();
+    const state = (await chromeIsFocused()) ? stateOf(tab) : "unproductive";
+    const balance = await settle(state);
+    console.log(`Balance: ${Math.round(balance)}s (${state})`);
+    if (balance < 1) {
+        await triggerLockout(tab);
+        return;
+    }
+    if (state === "unproductive") {
+        chrome.alarms.create(LOCKOUT_ALARM, { when: Date.now() + balance * 1000 + 250 });
+    } else {
+        await chrome.alarms.clear(LOCKOUT_ALARM);
+    }
+}
+
+let refreshQueue = Promise.resolve();
+function refresh() {
+    refreshQueue = refreshQueue.then(doRefresh).catch((err) => console.log("refresh error:", err));
+    return refreshQueue;
+}
+
+async function ensureAlarm() {
+    const existing = await chrome.alarms.get(ALARM_NAME);
+    if (!existing) {
+        chrome.alarms.create(ALARM_NAME, { periodInMinutes: TICK_SECONDS / 60 });
+    }
+}
+
+function buildOverlay(questionText, choices) {
     if (document.getElementById("prod-activity-overlay")) return;
-    
+
+    function renderMath(text, parent) {
+        text.split(/(\$[^$]+\$)/g).forEach((part) => {
+            if (part.length > 2 && part.startsWith("$") && part.endsWith("$")) {
+                const span = document.createElement("span");
+                try {
+                    katex.render(part.slice(1, -1), span, { throwOnError: false });
+                } catch (e) {
+                    span.textContent = part;
+                }
+                parent.appendChild(span);
+            } else {
+                parent.appendChild(document.createTextNode(part));
+            }
+        });
+    }
+
     const overlay = document.createElement("div");
     overlay.id = "prod-activity-overlay";
-    overlay.style.cssText = 
+    overlay.style.cssText =
         "position:fixed;inset:0;z-index:2147483647;background:#111;color:#fff;" +
         "display:flex;flex-direction:column;align-items:center;justify-content:center;" +
         "font-family:sans-serif;padding:24px;";
-    
-    const heading = document.createElement("h1");
-    heading.textContent = "Out of time, answer this question to continue!"; 
 
-    const question = document.createElement("pre");
-    question.textContent = questionText;
-    question.style.cssText = 
-        "white-space:pre-wrap;font-family:inherit;font-size:18px;max-width:700px;margin:16px 0;";
+    const heading = document.createElement("h1");
+    heading.textContent = "Out of time, answer this question to continue!";
+
+    const question = document.createElement("div");
+    question.style.cssText =
+        "font-size:20px;line-height:1.6;max-width:700px;width:100%;margin:16px 0 8px;text-align:left;";
+    renderMath(questionText, question);
+
+    const choicesBox = document.createElement("div");
+    choicesBox.style.cssText =
+        "font-size:20px;max-width:700px;width:100%;margin:0 0 16px;text-align:left;";
+    (choices || []).forEach((choice, i) => {
+        const row = document.createElement("div");
+        row.style.cssText = "margin:8px 0;";
+        row.append(document.createTextNode(String.fromCharCode(65 + i) + ".  "));
+        renderMath(choice, row);
+        choicesBox.appendChild(row);
+    });
 
     const input = document.createElement("input");
     input.maxLength = 1;
@@ -147,7 +209,6 @@ function buildOverlay(questionText) {
 
     const message = document.createElement("div");
     message.style.cssText = "margin-top:12px;color:#ff6b6b;min-height:24px;";
-
 
     const submit = () => {
         chrome.runtime.sendMessage({ type: "answer", value: input.value }, (response) => {
@@ -166,19 +227,79 @@ function buildOverlay(questionText) {
         if (e.key === "Enter") submit();
     });
 
-    overlay.append(heading, question, input, button, message);
+    overlay.append(heading, question, choicesBox, input, button, message);
     document.documentElement.appendChild(overlay);
     input.focus();
 }
 
-async function getWrongCount() {
-    const data = await chrome.storage.local.get({ [WRONG_KEY]: 0 });
-    return data[WRONG_KEY];
+async function injectKatex(tabId) {
+    const cssText = await (await fetch(chrome.runtime.getURL("katex/katex.min.css"))).text();
+    const css = cssText.replace(/url\(fonts\//g, "url(" + chrome.runtime.getURL("katex/fonts/"));
+    await chrome.scripting.insertCSS({ target: { tabId }, css });
+    await chrome.scripting.executeScript({ target: { tabId }, files: ["katex/katex.min.js"] });
 }
 
-async function setWrongCount(value) {
-    await chrome.storage.local.set({ [WRONG_KEY]: value });
+async function showOverlay(tabId) {
+    const problem = PROBLEMS[await getProblemIndex()];
+    try {
+        const [{ result: exists }] = await chrome.scripting.executeScript({
+            target: { tabId },
+            func: () => !!document.getElementById("prod-activity-overlay")
+        });
+        if (exists) return;
+
+        await injectKatex(tabId);
+        await chrome.scripting.executeScript({
+            target: { tabId },
+            func: buildOverlay,
+            args: [problem.question, problem.choices]
+        });
+    } catch (err) {
+        console.log("Could not inject overlay:", err.message);
+    }
 }
+
+async function reinjectIfLocked(tabId) {
+    if (await isLocked()) await showOverlay(tabId);
+}
+
+async function triggerLockout(tab) {
+    if (await isLocked()) return;
+    await setLocked(true);
+    await setBalance(0);
+    await chrome.storage.local.set({ [STATE_KEY]: "idle", [LAST_KEY]: Date.now() });
+    await setProblemIndex(Math.floor(Math.random() * PROBLEMS.length));
+    console.log("Lockout triggered!");
+    if (tab) await showOverlay(tab.id);
+}
+
+chrome.runtime.onInstalled.addListener(async () => {
+    const data = await chrome.storage.local.get(BALANCE_KEY);
+    if (data[BALANCE_KEY] === undefined) {
+        await setBalance(BALANCE);
+    }
+    await ensureAlarm();
+});
+
+chrome.runtime.onStartup.addListener(ensureAlarm);
+
+chrome.alarms.onAlarm.addListener((alarm) => {
+    if (alarm.name === ALARM_NAME || alarm.name === LOCKOUT_ALARM) refresh();
+});
+
+chrome.tabs.onActivated.addListener(async (info) => {
+    await refresh();
+    await reinjectIfLocked(info.tabId);
+});
+
+chrome.tabs.onUpdated.addListener(async (tabId, info) => {
+    if (info.status === "complete") {
+        await refresh();
+        await reinjectIfLocked(tabId);
+    }
+});
+
+chrome.windows.onFocusChanged.addListener(() => refresh());
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message.type !== "answer") return;
@@ -198,8 +319,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             await setBalance(await getBalance() + reward);
             await setWrongCount(0);
             await setLocked(false);
+            await chrome.storage.local.set({ [LAST_KEY]: Date.now(), [STATE_KEY]: "idle" });
             console.log(`Correct answer! Rewarded ${reward} seconds.`);
             sendResponse({ correct: true });
+            await refresh();
         } else {
             await setWrongCount(wrongCount + 1);
             console.log(`Wrong answer. Wrong count: ${wrongCount + 1}`);
@@ -207,29 +330,5 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
     })();
 
-    return true; // Keep the message channel open for async response
+    return true;
 });
-
-
-async function showOverlay(tabId) {
-    const problem = PROBLEMS[await getProblemIndex()];
-    try {
-        await chrome.scripting.executeScript({
-            target: { tabId },
-            func: buildOverlay,
-            args: [problem.question]
-        });
-    } catch (err) {
-        console.log("Could not inject overlay:", err.message);
-    }
-}
-
-
-
-async function triggerLockout(tab) {
-    await setLocked(true);
-    await setProblemIndex(Math.floor(Math.random() * PROBLEMS.length));
-    console.log("Lockout triggered!");
-    if (tab) await showOverlay(tab.id);
-}
-

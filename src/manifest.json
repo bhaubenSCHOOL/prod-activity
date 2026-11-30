@@ -16,5 +16,8 @@
     "scripting",
     "alarms"
   ],
+  "web_accessible_resources": [
+  { "resources": ["katex/fonts/*"], "matches": ["<all_urls>"] }
+  ],
   "host_permissions": ["<all_urls>"]
 }

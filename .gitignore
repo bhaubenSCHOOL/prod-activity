@@ -1,0 +1,41 @@
+# Dependencies
+node_modules/
+node_modules/katex/
+
+# Build and package artifacts
+dist/
+build/
+*.crx
+*.zip
+*.pem
+
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Test coverage
+coverage/
+.nyc_output/
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Editor and IDE settings
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Draw.io backup files
+*.bkp
+*.dtmp
+
