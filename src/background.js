@@ -28,9 +28,21 @@ async function checkActiveTab() {
   return tab;
 }
 
-chrome.tabs.onActivated.addListener(checkActiveTab);
-chrome.tabs.onUpdated.addListener((id, info) => {
-  if (info.status === "complete") checkActiveTab();
+
+async function reinjectIfLocked(tabId) {
+    if (await isLocked()) await showOverlay(tabId);
+}
+
+chrome.tabs.onActivated.addListener(async (info) => {
+    await checkActiveTab();
+    await reinjectIfLocked(info.tabId);
+});
+
+chrome.tabs.onUpdated.addListener(async (tabId, info) => {
+  if (info.status === "complete") {
+    await checkActiveTab();
+    await reinjectIfLocked(tabId);
+  } 
 });
 
 const BALANCE_KEY = "rewardSeconds";
